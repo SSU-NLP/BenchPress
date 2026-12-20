@@ -124,18 +124,6 @@ const LANDING_BENCHMARKS: LandingBench[] = axisWeights.benchmarks
     w: axisWeights.axes.map((axis) => bench.weights[axis.id] ?? 0),
   }));
 
-type LandingModel = { name: string; vendor: string; aff: number[] };
-
-// Candidate models with a curated per-axis strength profile.
-const LANDING_MODELS: LandingModel[] = [
-  { name: "GPT-oss-20b", vendor: "GPT", aff: [0.5, 0.8, 0.7, 0.9, 0.6, 0.6, 0.5, 0.4, 0.7, 0.6, 0.9, 0.5] },
-  { name: "Claude-Sonnet-4", vendor: "Claude", aff: [0.8, 0.85, 0.8, 0.8, 0.75, 0.85, 0.9, 0.85, 0.7, 0.8, 0.75, 0.85] },
-  { name: "Qwen2.5-72B", vendor: "Qwen2.5", aff: [0.7, 0.8, 0.9, 0.7, 0.6, 0.7, 0.6, 0.7, 0.75, 0.85, 0.6, 0.7] },
-  { name: "DeepSeek-v3", vendor: "DeepSeek", aff: [0.6, 0.8, 0.85, 0.85, 0.6, 0.65, 0.6, 0.6, 0.8, 0.8, 0.8, 0.6] },
-  { name: "GPT-4o", vendor: "GPT", aff: [0.75, 0.7, 0.7, 0.65, 0.7, 0.7, 0.8, 0.8, 0.6, 0.65, 0.65, 0.8] },
-  { name: "Gemma-3-4B", vendor: "Gemma", aff: [0.4, 0.45, 0.4, 0.4, 0.4, 0.4, 0.45, 0.4, 0.35, 0.4, 0.4, 0.45] },
-];
-
 // Closed Catmull-Rom → cubic Bezier smoothing over a point ring (control
 // points p1 ± (p2−p0)/6). Shared by the landing radar blob and the builder's
 // interactive radar.
@@ -325,19 +313,17 @@ function LandingPage() {
   // reads as a worked example rather than an empty prompt on first load.
   const shownAxis = hoveredAxis ?? axisRows[0];
 
-  const models = LANDING_MODELS.map((m) => {
-    const denom = cur.w.reduce((s, x) => s + x, 0) || 1;
-    const fit = Math.round((cur.w.reduce((s, x, i) => s + x * m.aff[i], 0) / denom) * 100);
-    return { name: m.name, vendor: m.vendor, fit };
-  })
-    .sort((a, b) => b.fit - a.fit)
-    .slice(0, 4)
-    .map((m, idx) => ({
-      name: m.name,
-      tag: idx === 0 ? "Best fit" : m.vendor,
-      tagColor: idx === 0 ? "#00a572" : "#404943",
-      score: String(m.fit),
-    }));
+  const [ranking, setRanking] = useState<{ id: string; rows: ExpectedScoreRow[] } | null>(null);
+  useEffect(() => {
+    let active = true;
+    const id = cur.id;
+    buildExpectedScoresBrowser([id]).then(
+      (rows) => { if (active) setRanking({ id, rows: rows.slice(0, 4) }); },
+      () => { if (active) setRanking({ id, rows: [] }); },
+    );
+    return () => { active = false; };
+  }, [cur.id]);
+  const models = ranking?.id === cur.id ? ranking.rows : null;
 
   const similar = LANDING_BENCHMARKS.filter((b) => b.id !== cur.id)
     .map((b) => ({ id: b.id, name: b.name, simNum: cosine(cur.w, b.w) }))
@@ -359,7 +345,7 @@ function LandingPage() {
               <span style={{ color: "#006b50" }}>see <span style={{ fontWeight: 900 }}>the cognitive abilities</span> it tests</span>
             </h1>
             <p style={{ fontSize: 18, lineHeight: 1.6, color: "#404943", maxWidth: "46rem", margin: "0 auto" }}>
-              BenchPress classifies every benchmark by <strong style={{ color: "#191c1d", fontWeight: 600 }}>cognitive-ability tags</strong> — the reasoning, knowledge, and computation skills it actually measures, learned from model-by-benchmark score patterns. Start with familiar MMLU to explore its cognitive-ability profile, best-fit models, and the benchmarks nearest to it.
+              BenchPress classifies every benchmark by <strong style={{ color: "#191c1d", fontWeight: 600 }}>cognitive-ability tags</strong> — the reasoning, knowledge, and computation skills it actually measures, learned from model-by-benchmark score patterns. Start with familiar MMLU to explore its cognitive-ability profile, top-scoring models, and the benchmarks nearest to it.
             </p>
           </section>
 
@@ -474,18 +460,23 @@ function LandingPage() {
                       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, justifyContent: "center" }}>
                         <span className="material-symbols-outlined" style={{ color: "#006b50", fontSize: 20 }}>analytics</span>
                         <h4 style={{ fontSize: 20, fontWeight: 600, color: "#191c1d", margin: 0 }}>Model Candidates</h4>
-                        <InfoTip text="FIT (0–100) is how well a model's strengths match this benchmark's cognitive-ability profile, weighted by how heavily each cognitive ability is tested. Higher means a better-suited model." label="What FIT means" />
+                        <InfoTip text="Models are ranked by published score on the selected benchmark. Best fit marks the highest score, including ties." label="How models are ranked" />
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                        {models.map((m) => (
-                          <div key={m.name} style={{ width: "71.43%", margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "rgba(239,245,242,.7)", padding: "10px 14px", borderRadius: 8, border: "1px solid rgba(191,201,194,.3)" }}>
+                        {!models?.length && (
+                          <p role="status" className="text-center text-sm text-neutral-500">
+                            {models ? "No reference scores available." : "Loading reference scores…"}
+                          </p>
+                        )}
+                        {models?.map((m) => (
+                          <div key={m.id} style={{ width: "71.43%", margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "rgba(239,245,242,.7)", padding: "10px 14px", borderRadius: 8, border: "1px solid rgba(191,201,194,.3)" }}>
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontSize: 14, fontWeight: 600, color: "#191c1d" }}>{m.name}</div>
-                              <div style={{ fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 9, letterSpacing: ".12em", textTransform: "uppercase", color: m.tagColor, marginTop: 2 }}>{m.tag}</div>
+                              <div style={{ fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 9, letterSpacing: ".12em", textTransform: "uppercase", color: m.score === models[0].score ? "#007955" : "#404943", marginTop: 2 }}>{m.score === models[0].score ? "Best fit" : m.vendor}</div>
                             </div>
                             <div style={{ textAlign: "right", flex: "none" }}>
-                              <span style={{ color: "#006b50", fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 20, lineHeight: 1 }}>{m.score}</span>
-                              <div style={{ fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 8, letterSpacing: ".1em", color: "#707972" }}>FIT</div>
+                              <span style={{ color: "#006b50", fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 20, lineHeight: 1 }}>{m.score.toFixed(2)}</span>
+                              <div style={{ fontFamily: "'Geist Mono',ui-monospace,monospace", fontSize: 8, letterSpacing: ".1em", color: "#707972" }}>SCORE</div>
                             </div>
                           </div>
                         ))}
@@ -1359,7 +1350,12 @@ function BuilderPage() {
               </button>
             ) : null}
           </div>
-          <p className="mt-1 text-xs leading-5 text-neutral-500">Select the benchmarks to include in your set. The green bar shows each benchmark's relevance to your chosen cognitive abilities — how strongly it exercises them, measured by cosine similarity. A fuller bar means a closer match, and benchmarks are listed most-relevant first.</p>
+          <p className="mt-1 text-xs leading-5 text-neutral-500">
+            Select the benchmarks to include in your set.{" "}
+            {mode === "profile"
+              ? "The green bar shows cosine similarity between your target profile and each benchmark’s ability profile. Closest matches appear first."
+              : "The green bar shows relevance, the average weight of your selected abilities. Benchmarks are ranked by utility, which also rewards coverage across those abilities."}
+          </p>
           {rankedBenchmarks.length ? (
             <ul className="mt-3 max-h-[34rem] space-y-1.5 overflow-y-auto pr-1">
               {rankedBenchmarks.map(({ bench, relevance }) => {
@@ -1508,7 +1504,13 @@ function BuilderPage() {
               <div className="mt-5 space-y-6">
                 <div>
                   <h3 className="text-sm font-semibold text-neutral-950">Why these benchmarks were selected</h3>
-                  <p className="mt-1 text-xs leading-5 text-neutral-500">Each bar shows how strongly a benchmark exercises a target axis. <span className="font-semibold text-neutral-700">Utility</span> is the overall score used to rank and select benchmarks — it blends how strongly a benchmark tests your chosen cognitive abilities (relevance) with how many of them it covers well (breadth), so a higher utility means an all-round better fit for your suite. Cost is the relative run cost (1.0x = average).</p>
+                  <p className="mt-1 text-xs leading-5 text-neutral-500">
+                    Each bar shows the benchmark’s weight for one ability.{" "}
+                    {mode === "profile"
+                      ? "Utility equals the cosine similarity between your target profile and the benchmark’s ability profile."
+                      : "Utility = 0.72 × relevance + 0.20 × breadth. Relevance is the mean weight across selected abilities. Breadth is the fraction with a weight of at least 0.5. Ties favor higher relevance, then lower cost."}{" "}
+                    Cost is relative to the average run cost (1.0×).
+                  </p>
                   <div className="mt-3 overflow-x-auto rounded-lg border border-neutral-200 bg-white">
                     <table className="w-full min-w-[560px] border-collapse text-sm">
                       <thead>
